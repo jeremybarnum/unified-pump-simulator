@@ -3,17 +3,16 @@ import CoreBluetooth
 class MedtrumKitBluetoothManager {
     var pumpManagerDelegate: MedtrumKitPumpManager?
     let logger = PumpManagerLogger(subsystem: "com.bastiaanv.medtrumkit", category: "MedtrumKitBluetoothManager")
-    let pumpBluetoothManager: PumpBluetoothmanager
+    /// The radio: the Mac's own Bluetooth, or a stand-in (`MedtrumLink`)
+    let link: MedtrumLink
 
     private let SERVICE_UUID = CBUUID(string: "669A9001-0008-968F-E311-6050405558B3")
     private let SUBSCRIPTION_CHAR_UUID = CBUUID(string: "669a9120-0008-968f-e311-6050405558b3")
-    private var SUBSCRIPTION_CHARACTERISTIC: CBMutableCharacteristic
     private let WRITE_CHAR_UUID = CBUUID(string: "669a9101-0008-968f-e311-6050405558b3")
-    private let WRITE_CHARACTERISTIC: CBMutableCharacteristic
 
     /// The connected phones, by the characteristics each subscribed to
     var subscriptions: [UUID: Set<CBUUID>] = [:]
-    var writeQueue: [(Data, CBMutableCharacteristic)] = []
+    var writeQueue: [(Data, CBUUID)] = []
     var buffer = Data()
 
     /// The fault armed for the command being executed - see `MedtrumKitBluetoothManager+Faults.swift`
@@ -30,40 +29,31 @@ class MedtrumKitBluetoothManager {
     /// was held back in only
     var session = 0
 
-    init(pumpBluetoothManager: PumpBluetoothmanager) {
-        WRITE_CHARACTERISTIC = CBMutableCharacteristic(
-            type: WRITE_CHAR_UUID,
-            properties: [.indicate, .notify, .write],
-            value: nil,
-            permissions: .writeable
-        )
-
-        SUBSCRIPTION_CHARACTERISTIC = CBMutableCharacteristic(
-            type: SUBSCRIPTION_CHAR_UUID,
-            properties: [.indicate, .notify],
-            value: nil,
-            permissions: .writeable
-        )
-        self.pumpBluetoothManager = pumpBluetoothManager
+    init(link: MedtrumLink) {
+        self.link = link
     }
 
     func startAdvertising() {
-        pumpBluetoothManager.bluetoothManagerDelegate = self
+        link.events = self
         session += 1
 
-        let service = CBMutableService(type: SERVICE_UUID, primary: true)
-        service.characteristics = [SUBSCRIPTION_CHARACTERISTIC, WRITE_CHARACTERISTIC]
+        link.startAdvertising(
+            name: "MT",
+            service: SERVICE_UUID,
+            characteristics: [
+                MedtrumLinkCharacteristic(uuid: SUBSCRIPTION_CHAR_UUID, properties: [.indicate, .notify]),
+                MedtrumLinkCharacteristic(uuid: WRITE_CHAR_UUID, properties: [.indicate, .notify, .write]),
+            ]
+        )
+    }
 
-        let advertisingData: [String: Any] = [
-            CBAdvertisementDataLocalNameKey: "MT",
-            CBAdvertisementDataServiceUUIDsKey: [],
-        ]
-
-        pumpBluetoothManager.startAdvertising(services: [service], advertisingData: advertisingData)
+    /// The base ends the link, where the radio can. False on a Mac's own Bluetooth.
+    func hangUp() -> Bool {
+        link.hangUp()
     }
 
     func stopAdvertising() {
-        pumpBluetoothManager.stopAdvertising()
+        link.stopAdvertising()
         MedtrumKitPackets.unscheduleUpdates()
 
         subscriptions.removeAll()
@@ -96,8 +86,8 @@ class MedtrumKitBluetoothManager {
     }
 }
 
-extension MedtrumKitBluetoothManager: BluetoothManagerDelegate {
-    func didStartAdvertising(_ error: (any Error)?) {
+extension MedtrumKitBluetoothManager: MedtrumLinkEvents {
+    func linkDidStartAdvertising(_ error: (any Error)?) {
         if let error = error {
             logger.error("Failed to start advertising: \(error.localizedDescription)")
             return
@@ -106,15 +96,9 @@ extension MedtrumKitBluetoothManager: BluetoothManagerDelegate {
         logger.info("Medtrum simulator has started!")
     }
 
-    func didReceiveWrite(
-        _ peripheralManager: CBPeripheralManager,
-        characteristic: CBCharacteristic,
-        data: Data,
-        request: CBATTRequest
-    ) {
-        guard characteristic.uuid == WRITE_CHAR_UUID else {
-            let message = "Received write on wrong characteristic - UUID: \(characteristic.uuid.uuidString), Service uuid: \(characteristic.service?.uuid.uuidString ?? "nil")"
-            logger.error(message)
+    func linkDidReceiveWrite(_ data: Data, to characteristic: CBUUID) {
+        guard characteristic == WRITE_CHAR_UUID else {
+            logger.error("Received write on wrong characteristic - UUID: \(characteristic.uuidString)")
             return
         }
 
@@ -131,8 +115,6 @@ extension MedtrumKitBluetoothManager: BluetoothManagerDelegate {
 
         if buffer[0] != buffer.count {
             logger.info("Message not complete...")
-            peripheralManager.respond(to: request, withResult: .success)
-
             return
         }
 
@@ -142,7 +124,6 @@ extension MedtrumKitBluetoothManager: BluetoothManagerDelegate {
         // The link is silent for a fault: what the phone sends never arrives
         if isLinkSilent {
             logger.warning("[FAULT] Link silent: \(MedtrumKitCommandFaults.name(of: command)) lost, not executed")
-            peripheralManager.respond(to: request, withResult: .success)
             buffer = Data()
             return
         }
@@ -152,14 +133,12 @@ extension MedtrumKitBluetoothManager: BluetoothManagerDelegate {
             responseParam: WriteResponseParam(
                 responseCode: buffer[1],
                 messageId: buffer[2],
-                characteristic: WRITE_CHARACTERISTIC,
-                peripheralManager: peripheralManager
+                characteristic: WRITE_CHAR_UUID
             ),
             updateParam: WriteResponseParam(
                 responseCode: 0,
                 messageId: 0,
-                characteristic: SUBSCRIPTION_CHARACTERISTIC,
-                peripheralManager: peripheralManager
+                characteristic: SUBSCRIPTION_CHAR_UUID
             )
         )
 
@@ -167,7 +146,6 @@ extension MedtrumKitBluetoothManager: BluetoothManagerDelegate {
         pumpManager.advanceDelivery()
 
         guard !takeNotExecutedFault(for: command) else {
-            peripheralManager.respond(to: request, withResult: .success)
             buffer = Data()
             return
         }
@@ -182,8 +160,6 @@ extension MedtrumKitBluetoothManager: BluetoothManagerDelegate {
         if let halt {
             haltAfter(command, halt)
         }
-
-        peripheralManager.respond(to: request, withResult: .success)
         buffer = Data()
     }
 
@@ -232,42 +208,42 @@ extension MedtrumKitBluetoothManager: BluetoothManagerDelegate {
         }
     }
 
-    func readyForNextMessage(_ peripheral: CBPeripheralManager) {
+    func linkIsReadyForMore() {
         guard let item = writeQueue.first else {
             return
         }
 
         // A real patch keeps nothing for a phone that is gone
-        guard let centrals = item.1.subscribedCentrals, !centrals.isEmpty else {
+        guard link.subscriberCount(of: item.1) > 0 else {
             logger.error("Cannot write value to device -> No subscribed centrals: \(writeQueue.count) write(s) dropped")
             writeQueue.removeAll()
             return
         }
 
-        logger.info("Writing: \(item.0.hexString()), to: \(item.1.uuid.uuidString)")
-        if let shortest = centrals.map(\.maximumUpdateValueLength).min(), item.0.count > shortest {
+        logger.info("Writing: \(item.0.hexString()), to: \(item.1.uuidString)")
+        if let shortest = link.maximumNotifyLength(of: item.1), item.0.count > shortest {
             logger.warning("Writing \(item.0.count) bytes, more than the central takes at once (\(shortest))")
         }
-        guard peripheral.updateValue(item.0, for: item.1, onSubscribedCentrals: centrals) else {
+        guard link.notify(item.0, on: item.1) else {
             return
         }
 
         writeQueue.removeFirst()
-        readyForNextMessage(peripheral)
+        linkIsReadyForMore()
     }
 
-    func didReceiveSubscribe(central: CBCentral, to characteristic: CBCharacteristic, peripheralManager: CBPeripheralManager) {
-        // Subscribed to it already: the connection it did that on ended without CoreBluetooth telling
-        if subscriptions[central.identifier]?.contains(characteristic.uuid) == true {
+    func linkDidSubscribe(central: UUID, to characteristic: CBUUID) {
+        // Subscribed to it already: the connection it did that on ended without the radio telling
+        if subscriptions[central]?.contains(characteristic) == true {
             endConnection("The phone subscribed again, its last connection is over")
         }
 
-        let isNewCentral = subscriptions[central.identifier] == nil
+        let isNewCentral = subscriptions[central] == nil
         if subscriptions.isEmpty {
             // A new connection
             session += 1
         }
-        subscriptions[central.identifier, default: []].insert(characteristic.uuid)
+        subscriptions[central, default: []].insert(characteristic)
 
         if isNewCentral, let pumpManager = pumpManagerDelegate {
             let param = MedtrumKitPackets.MedtrumKitPacketRequest(
@@ -276,14 +252,12 @@ extension MedtrumKitBluetoothManager: BluetoothManagerDelegate {
                 responseParam: WriteResponseParam(
                     responseCode: 0,
                     messageId: 0,
-                    characteristic: WRITE_CHARACTERISTIC,
-                    peripheralManager: peripheralManager
+                    characteristic: WRITE_CHAR_UUID
                 ),
                 updateParam: WriteResponseParam(
                     responseCode: 0,
                     messageId: 0,
-                    characteristic: SUBSCRIPTION_CHARACTERISTIC,
-                    peripheralManager: peripheralManager
+                    characteristic: SUBSCRIPTION_CHAR_UUID
                 )
             )
 
@@ -291,8 +265,8 @@ extension MedtrumKitBluetoothManager: BluetoothManagerDelegate {
         }
     }
 
-    func didUnsubscribe(central: CBCentral) {
-        guard subscriptions.removeValue(forKey: central.identifier) != nil else {
+    func linkDidUnsubscribe(central: UUID) {
+        guard subscriptions.removeValue(forKey: central) != nil else {
             return
         }
 
@@ -301,13 +275,13 @@ extension MedtrumKitBluetoothManager: BluetoothManagerDelegate {
         }
     }
 
-    func didUpdateState(_ state: CBManagerState) {
-        // Below powered on, every phone has been disconnected - CoreBluetooth may not say so per phone
-        guard state != .poweredOn, !subscriptions.isEmpty || !writeQueue.isEmpty else {
+    func linkDidUpdateState(poweredOn: Bool, description: String) {
+        // Below powered on, every phone has been disconnected - the radio may not say so per phone
+        guard !poweredOn, !subscriptions.isEmpty || !writeQueue.isEmpty else {
             return
         }
 
-        endConnection("Bluetooth is no longer on (state \(state.rawValue)), the phone is disconnected")
+        endConnection("Bluetooth is no longer on (\(description)), the phone is disconnected")
     }
 }
 

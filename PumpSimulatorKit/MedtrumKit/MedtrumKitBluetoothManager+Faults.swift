@@ -117,7 +117,7 @@ extension MedtrumKitBluetoothManager {
 
             let heldInSession = session
             let heldInGeneration = pumpManagerDelegate?.patchFaults.generation
-            pumpBluetoothManager.managerQueue.asyncAfter(deadline: .now() + fault.seconds) { [weak self] in
+            link.queue.asyncAfter(deadline: .now() + fault.seconds) { [weak self] in
                 guard let self else {
                     return
                 }
@@ -250,7 +250,7 @@ extension MedtrumKitBluetoothManager {
         )
         pumpManagerDelegate?.notifyStateDidUpdate()
 
-        pumpBluetoothManager.managerQueue.asyncAfter(deadline: .now() + seconds) { [weak self] in
+        link.queue.asyncAfter(deadline: .now() + seconds) { [weak self] in
             guard let self, linkSilentUntil == until else {
                 return
             }

@@ -150,15 +150,20 @@ public class MedtrumKitPumpManager: PumpManagerProtocol {
 
     /// The queue the patch's state is changed on
     var queue: DispatchQueue {
-        bluetooth.pumpBluetoothManager.managerQueue
+        bluetooth.link.queue
     }
 
     /// Ends what ran out - temp basals, suspends, schedule blocks, midnight - while no command or status does
     private var patchClock: DispatchSourceTimer?
 
-    public required init(rawValue: StateRawValue, bluetoothManager: PumpBluetoothmanager) {
+    public required convenience init(rawValue: StateRawValue, bluetoothManager: PumpBluetoothmanager) {
+        self.init(rawValue: rawValue, link: CoreBluetoothMedtrumLink(bluetoothManager))
+    }
+
+    /// The patch on another radio than the Mac's own Bluetooth: the command-line simulator's stand-in
+    init(rawValue: StateRawValue, link: MedtrumLink) {
         state = MedtrumKitState(rawValue: rawValue)
-        bluetooth = MedtrumKitBluetoothManager(pumpBluetoothManager: bluetoothManager)
+        bluetooth = MedtrumKitBluetoothManager(link: link)
 
         for patchState in [PatchState.none, .idle, .filled] {
             capabilities.actions.append(

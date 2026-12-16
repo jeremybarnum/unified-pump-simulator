@@ -12,8 +12,7 @@ extension MedtrumKitBluetoothManager {
     public struct WriteResponseParam {
         let responseCode: UInt8
         let messageId: UInt8
-        let characteristic: CBMutableCharacteristic
-        let peripheralManager: CBPeripheralManager
+        let characteristic: CBUUID
     }
 
     func writeResponse(data: Data, status: ResponseStatus, _ params: WriteResponseParam) {
@@ -52,7 +51,7 @@ extension MedtrumKitBluetoothManager {
             writeQueue.append((message, params.characteristic))
         }
 
-        readyForNextMessage(params.peripheralManager)
+        linkIsReadyForMore()
     }
 
     private func encodePacket(_ data: Data, status: ResponseStatus, _ responseCode: UInt8, _ messageId: UInt8) -> [Data] {
