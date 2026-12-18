@@ -5,16 +5,18 @@ enum DanaKitWriter {
     static let logger = PumpManagerLogger(subsystem: "com.bastiaanv.danaKit", category: "DanaKitWriter")
 
     static func write(_ data: Data, _ params: DanaKitWriteParams) {
-        guard let centrals = params.characteristic.subscribedCentrals, !centrals.isEmpty else {
+        guard params.link.subscriberCount(of: params.characteristic) > 0 else {
             logger.error("Cannot write value to device -> No subscribed centrals...")
             return
         }
 
-        params.peripheralManager.updateValue(data, for: params.characteristic, onSubscribedCentrals: centrals)
+        if !params.link.notify(data, on: params.characteristic) {
+            logger.error("Cannot write value to device -> the radio took nothing")
+        }
     }
 }
 
 struct DanaKitWriteParams {
-    let characteristic: CBMutableCharacteristic
-    let peripheralManager: CBPeripheralManager
+    let link: PeripheralLink
+    let characteristic: CBUUID
 }

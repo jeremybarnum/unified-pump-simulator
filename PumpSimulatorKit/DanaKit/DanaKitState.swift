@@ -38,6 +38,14 @@ class DanaKitState {
             bgUnit = .MgDl
         }
 
+        if let rawDelivery = rawValue["delivery"] as? Data,
+           let decoded = try? JSONDecoder().decode(DanaKitDelivery.self, from: rawDelivery)
+        {
+            delivery = decoded
+        } else {
+            delivery = DanaKitDelivery()
+        }
+
         if let rawBasal = rawValue["basal"] as? Data {
             do {
                 basal = try JSONDecoder().decode([BasalItem].self, from: rawBasal)
@@ -70,14 +78,18 @@ class DanaKitState {
         state["refillAmount"] = refillAmount
         state["targetBg"] = targetBg
 
+        state["reservoirLevel"] = reservoirLevel
         do {
             state["basal"] = try JSONEncoder().encode(basal)
+            state["delivery"] = try JSONEncoder().encode(delivery)
         } catch {}
 
         return state
     }
 
     var pumpModel: DanaPump
+    /// What the pump has given and the history it keeps
+    var delivery: DanaKitDelivery
     var basal: [BasalItem]
 
     var suspendedSince: Date?
@@ -108,7 +120,25 @@ class DanaKitState {
     var targetBg: UInt16
 
     var currentBasalRate: Double? {
-        let currentTime = Calendar.current.startOfDay(for: Date.now).timeIntervalSinceNow
-        return basal.reversed().first(where: { $0.start <= currentTime })?.rate
+        basal.isEmpty ? nil : baseRate(at: Date())
+    }
+
+    /// The scheduled rate at a moment
+    func baseRate(at date: Date) -> Double {
+        let secondsIntoDay = date.timeIntervalSince(Calendar.current.startOfDay(for: date))
+        return basal.last(where: { $0.start <= secondsIntoDay })?.rate ?? 0
+    }
+
+    /// What the pump gives at a moment: nothing while suspended, the temporary percentage while one runs
+    func deliveryRate(at date: Date) -> Double {
+        if let suspendedSince, suspendedSince <= date {
+            return 0
+        }
+        if let percentage = tempBasalPercentage, let start = tempBasalStart, let duration = tempBasalDuration,
+           start <= date, date < start.addingTimeInterval(duration)
+        {
+            return baseRate(at: date) * Double(percentage) / 100
+        }
+        return baseRate(at: date)
     }
 }

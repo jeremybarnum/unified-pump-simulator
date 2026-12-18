@@ -58,7 +58,7 @@ public class DanaKitPumpManager: PumpManagerProtocol {
                 return .active(rate: currentBaseBasalRate)
             }
 
-            let rate = Double(percentage) * currentBaseBasalRate
+            let rate = Double(percentage) / 100 * currentBaseBasalRate
             return .tempBasal(rate: rate, start: start, end: start + duration)
         } else {
             return .active(rate: currentBaseBasalRate)
@@ -99,38 +99,87 @@ public class DanaKitPumpManager: PumpManagerProtocol {
     var state: DanaKitState
     var isRunning: Bool = false
 
-    private let bluetooth: DanaKitBluetoothManager
-    public required init(rawValue: StateRawValue, bluetoothManager: PumpBluetoothmanager) {
+    let bluetooth: DanaKitBluetoothManager
+    /// Gives the basal as time passes, while no command does
+    private var pumpClock: DispatchSourceTimer?
+
+    /// The queue the pump's state is changed on
+    var queue: DispatchQueue {
+        bluetooth.link.queue
+    }
+
+    public required convenience init(rawValue: StateRawValue, bluetoothManager: PumpBluetoothmanager) {
+        self.init(rawValue: rawValue, link: CoreBluetoothPeripheralLink(bluetoothManager))
+    }
+
+    /// The pump on another radio than the Mac's own Bluetooth: the command-line simulator's stand-in
+    init(rawValue: StateRawValue, link: PeripheralLink) {
         state = DanaKitState(rawValue: rawValue)
-        bluetooth = DanaKitBluetoothManager(pumpBluetoothManager: bluetoothManager)
+        bluetooth = DanaKitBluetoothManager(link: link)
 
         bluetooth.pumpManagerDelegate = self
     }
 
     public func startAdvertising() {
-        bluetooth.startAdvertising()
-        isRunning = true
+        queue.async {
+            self.advance()
+            self.bluetooth.startAdvertising()
+            self.isRunning = true
+            self.startClock()
+        }
     }
 
     public func reset() {
-        state = DanaKitState(rawValue: [:])
-        notifyStateUpdate()
+        queue.async {
+            DanaKitMessages.cancelBolus()
+            self.state = DanaKitState(rawValue: [:])
+            self.notifyStateUpdate()
+        }
     }
 
     public func stop() {
-        guard isRunning else {
-            return
+        queue.async {
+            guard self.isRunning else {
+                return
+            }
+
+            self.bluetooth.stopAdvertising()
+            self.isRunning = false
+            self.pumpClock?.cancel()
+            self.pumpClock = nil
+            DanaKitMessages.cancelBolus()
+
+            self.logger.info("DanaKit simulator has been stopped!")
         }
+    }
 
-        bluetooth.stopAdvertising()
-        isRunning = false
+    /// The basal given up to now, at the rate each moment had; a temporary basal that ran out ends. Called before
+    /// every command changes the state, and by the clock.
+    func advance(to now: Date = Date()) {
+        let before = state.delivery.delivered
+        state.delivery.advance(to: now, rate: state.deliveryRate(at:))
+        state.reservoirLevel = max(0, state.reservoirLevel - (state.delivery.delivered - before))
 
-        if let bolusTimer = DanaKitMessages.bolusTimer {
-            bolusTimer.invalidate()
-            DanaKitMessages.bolusTimer = nil
+        if let start = state.tempBasalStart, let duration = state.tempBasalDuration,
+           start.addingTimeInterval(duration) <= now
+        {
+            state.tempBasalPercentage = nil
+            state.tempBasalStart = nil
+            state.tempBasalDuration = nil
         }
+    }
 
-        logger.info("DanaKit simulator has been stopped!")
+    private func startClock() {
+        pumpClock?.cancel()
+        let clock = DispatchSource.makeTimerSource(queue: queue)
+        clock.schedule(deadline: .now() + 10, repeating: 10)
+        clock.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.advance()
+            self.notifyStateUpdate()
+        }
+        clock.resume()
+        pumpClock = clock
     }
 
     func notifyStateUpdate() {
@@ -138,16 +187,6 @@ public class DanaKitPumpManager: PumpManagerProtocol {
     }
 
     private var currentBaseBasalRate: Double {
-        guard !state.basal.isEmpty else {
-            // Prevent crash if basalSchedule isnt set
-            return 0
-        }
-
-        let now = Date()
-        let startOfDay = Calendar.current.startOfDay(for: now)
-        let nowTimeInterval = now.timeIntervalSince(startOfDay)
-
-        let index = (state.basal.firstIndex(where: { $0.start > nowTimeInterval }) ?? 24) - 1
-        return state.basal.indices.contains(index) ? state.basal[index].rate : 0
+        state.baseRate(at: Date())
     }
 }

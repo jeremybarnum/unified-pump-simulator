@@ -1,15 +1,15 @@
 import CoreBluetooth
 import Foundation
 
-/// The radio the simulated Medtrum base speaks through: the Mac's own Bluetooth (`CoreBluetoothMedtrumLink`), or a
-/// stand-in, such as the iOS Simulator's Bluetooth stand-in that the command-line simulator serves
-/// (`Tools/MedtrumSim`). Everything it reports arrives on `queue`, the queue the patch's state is changed on.
-protocol MedtrumLink: AnyObject {
+/// The radio a simulated pump speaks through: the Mac's own Bluetooth (`CoreBluetoothPeripheralLink`), or a stand-in,
+/// such as the iOS Simulator's Bluetooth stand-in that the command-line simulators serve (`Tools/Shared`).
+/// Everything it reports arrives on `queue`, the queue the pump's state is changed on.
+protocol PeripheralLink: AnyObject {
     var queue: DispatchQueue { get }
-    var events: MedtrumLinkEvents? { get set }
+    var events: PeripheralLinkEvents? { get set }
 
     /// Advertise as `name`, serving `service` with `characteristics`
-    func startAdvertising(name: String, service: CBUUID, characteristics: [MedtrumLinkCharacteristic])
+    func startAdvertising(name: String, service: CBUUID, characteristics: [PeripheralLinkCharacteristic])
     func stopAdvertising()
 
     /// Sends `value` as a notification on `characteristic` to the phones subscribed to it. False: not now - the radio
@@ -26,12 +26,12 @@ protocol MedtrumLink: AnyObject {
     func hangUp() -> Bool
 }
 
-struct MedtrumLinkCharacteristic {
+struct PeripheralLinkCharacteristic {
     let uuid: CBUUID
     let properties: CBCharacteristicProperties
 }
 
-protocol MedtrumLinkEvents: AnyObject {
+protocol PeripheralLinkEvents: AnyObject {
     func linkDidStartAdvertising(_ error: (any Error)?)
     /// A phone wrote `data` to `characteristic`
     func linkDidReceiveWrite(_ data: Data, to characteristic: CBUUID)
@@ -44,9 +44,9 @@ protocol MedtrumLinkEvents: AnyObject {
 }
 
 /// The Mac's own Bluetooth, as a peripheral
-final class CoreBluetoothMedtrumLink: MedtrumLink {
+final class CoreBluetoothPeripheralLink: PeripheralLink {
     let pumpBluetoothManager: PumpBluetoothmanager
-    weak var events: MedtrumLinkEvents?
+    weak var events: PeripheralLinkEvents?
     private var characteristics: [CBUUID: CBMutableCharacteristic] = [:]
 
     var queue: DispatchQueue {
@@ -57,7 +57,7 @@ final class CoreBluetoothMedtrumLink: MedtrumLink {
         self.pumpBluetoothManager = pumpBluetoothManager
     }
 
-    func startAdvertising(name: String, service uuid: CBUUID, characteristics specs: [MedtrumLinkCharacteristic]) {
+    func startAdvertising(name: String, service uuid: CBUUID, characteristics specs: [PeripheralLinkCharacteristic]) {
         pumpBluetoothManager.bluetoothManagerDelegate = self
 
         // Made once and kept: the same characteristics each time the service is added again
@@ -110,7 +110,7 @@ final class CoreBluetoothMedtrumLink: MedtrumLink {
     }
 }
 
-extension CoreBluetoothMedtrumLink: BluetoothManagerDelegate {
+extension CoreBluetoothPeripheralLink: BluetoothManagerDelegate {
     func didStartAdvertising(_ error: (any Error)?) {
         events?.linkDidStartAdvertising(error)
     }

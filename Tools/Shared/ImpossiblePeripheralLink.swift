@@ -1,23 +1,25 @@
 import CoreBluetooth
 import Foundation
 
-/// The base served to an app in the iOS Simulator through ImpossiBLE, the Simulator's Bluetooth stand-in:
+/// A simulated pump served to an app in the iOS Simulator through ImpossiBLE, the Simulator's Bluetooth stand-in:
 /// newline-delimited JSON on a Unix socket, the provider's end, behind the Sport Mode rig's impossible-mux. A port of
 /// `medtrum-sim/radio.go` (jeremybarnum/medtrum-sim). One app at a time, as ImpossiBLE's own app.
-final class ImpossibleMedtrumLink: MedtrumLink {
-    let queue = DispatchQueue(label: "medtrum-mac-sim.link")
-    weak var events: MedtrumLinkEvents?
+final class ImpossiblePeripheralLink: PeripheralLink {
+    let queue = DispatchQueue(label: "pump-mac-sim.link")
+    weak var events: PeripheralLinkEvents?
 
     /// The peripheral identifier the app sees
     let peripheralID: String
-    /// Medtrum's company id, the base's serial (little-endian), device type and version - what a real base advertises.
-    /// A Mac's own Bluetooth cannot advertise it; MedtrumKit then assumes one of two serials.
-    let manufacturerData: Data
+    /// What the pump advertises as manufacturer data, if anything (a Medtrum base: its serial). A Mac's own Bluetooth
+    /// cannot advertise it.
+    let manufacturerData: Data?
+    /// The pump's name in messages to the app
+    let pumpName: String
 
     // On `queue`
     private var name = "MT"
     private var serviceUUID: CBUUID?
-    private var characteristics: [CBUUID: MedtrumLinkCharacteristic] = [:]
+    private var characteristics: [CBUUID: PeripheralLinkCharacteristic] = [:]
     private var isAdvertising = false
     private var client: Client?
     private var isScanning = false
@@ -30,18 +32,16 @@ final class ImpossibleMedtrumLink: MedtrumLink {
     private(set) var pushedResponses = 0
     private var statusCharacteristic: CBUUID?
 
-    init(socketPath: String, peripheralID: String, serial: UInt32) throws {
+    init(socketPath: String, peripheralID: String, pumpName: String, manufacturerData: Data?) throws {
         self.peripheralID = peripheralID
-        var data = Data([0x81, 0x47])
-        withUnsafeBytes(of: serial.littleEndian) { data.append(contentsOf: $0) }
-        data.append(contentsOf: [0x01, 0x01])
-        manufacturerData = data
+        self.pumpName = pumpName
+        self.manufacturerData = manufacturerData
         try listen(on: socketPath)
     }
 
-    // MARK: MedtrumLink
+    // MARK: PeripheralLink
 
-    func startAdvertising(name: String, service: CBUUID, characteristics specs: [MedtrumLinkCharacteristic]) {
+    func startAdvertising(name: String, service: CBUUID, characteristics specs: [PeripheralLinkCharacteristic]) {
         self.name = name
         serviceUUID = service
         characteristics = Dictionary(uniqueKeysWithValues: specs.map { ($0.uuid, $0) })
@@ -235,7 +235,7 @@ final class ImpossibleMedtrumLink: MedtrumLink {
             if let old = self.client, old !== client {
                 old.send([
                     "type": "connectionRejected", "code": "clientBusy",
-                    "message": "another app connected to the Medtrum simulator",
+                    "message": "another app connected to the \(pumpName) simulator",
                 ])
                 drop(old)
             }
@@ -312,12 +312,13 @@ final class ImpossibleMedtrumLink: MedtrumLink {
             setNotify(client, message)
         case "readRSSI":
             client.send(["type": "didReadRSSI", "id": id, "rssi": -60, "error": ""])
-        case "registerForConnectionEvents", "clearMockConfiguration":
+        case "clearMockConfiguration",
+             "registerForConnectionEvents":
             break
         case "setMockConfiguration":
             client.send([
                 "type": "didSetMockConfiguration", "ok": false,
-                "error": "the Medtrum simulator serves its own base and takes no mock configuration",
+                "error": "the \(pumpName) simulator serves its own pump and takes no mock configuration",
             ])
         case "openL2CAP":
             client.send([
@@ -347,14 +348,9 @@ final class ImpossibleMedtrumLink: MedtrumLink {
         guard let client, isScanning, !isConnected, isAdvertising else {
             return
         }
-        client.send([
-            "type": "didDiscover", "id": peripheralID, "name": name, "rssi": -60,
-            "adv": [
-                "kCBAdvDataLocalName": name,
-                "kCBAdvDataIsConnectable": true,
-                "kCBAdvDataManufacturerData": manufacturerData.base64EncodedString(),
-            ],
-        ])
+        var adv: [String: Any] = ["kCBAdvDataLocalName": name, "kCBAdvDataIsConnectable": true]
+        adv["kCBAdvDataManufacturerData"] = manufacturerData?.base64EncodedString()
+        client.send(["type": "didDiscover", "id": peripheralID, "name": name, "rssi": -60, "adv": adv])
     }
 
     private func write(_ client: Client, _ message: [String: Any]) {
@@ -365,7 +361,9 @@ final class ImpossibleMedtrumLink: MedtrumLink {
         var error = ""
         if data == nil {
             error = "bad value"
-        } else if uuid == nil || characteristics[uuid!]?.properties.contains(.write) != true {
+        } else if uuid == nil || characteristics[uuid!]
+            .map({ $0.properties.contains(.write) || $0.properties.contains(.writeWithoutResponse) }) != true
+        {
             error = "unknown characteristic"
         } else if !isConnected {
             error = "not connected"

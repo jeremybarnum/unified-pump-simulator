@@ -25,7 +25,11 @@ while let argument = arguments.popFirst() {
     switch argument {
     case "-fresh":
         fresh = true
-    case "-transport", "-socket", "-api", "-state", "-model":
+    case "-api",
+         "-model",
+         "-socket",
+         "-state",
+         "-transport":
         guard let value = arguments.popFirst() else {
             log("\(argument) needs a value")
             exit(2)
@@ -36,10 +40,12 @@ while let argument = arguments.popFirst() {
         exit(2)
     }
 }
+
 guard options["-transport", default: "impossible"] == "impossible" else {
     log("only -transport impossible: the Mac's own Bluetooth is the UnifiedPumpSimulator app's")
     exit(2)
 }
+
 guard let socketPath = options["-socket"], let statePath = options["-state"],
       let api = options["-api"], let port = UInt16(api.split(separator: ":").last ?? "")
 else {
@@ -63,6 +69,7 @@ if let data = FileManager.default.contents(atPath: statePath),
 {
     saved = value
 }
+
 let peripheralID = saved[Saved.peripheralID] as? String ?? UUID().uuidString
 var deliveredFrom = saved[Saved.deliveredFrom] as? Double
 var deliveredPatch = (saved[Saved.deliveredPatch] as? NSNumber)?.uint32Value
@@ -110,9 +117,18 @@ func trackDelivered(_ medtrum: MedtrumKitPumpManager) {
 let serials: [UInt32] = [0x4A12_D828, 0x52DF_1614]
 let modelIndex = options["-model"] == "300" ? 1 : (saved["currentModelIndex"] as? Int ?? 0)
 
-let link: ImpossibleMedtrumLink
+let link: ImpossiblePeripheralLink
 do {
-    link = try ImpossibleMedtrumLink(socketPath: socketPath, peripheralID: peripheralID, serial: serials[modelIndex])
+    // Medtrum's company id, the base's serial (little-endian), device type and version: what a real base advertises
+    var advertised = Data([0x81, 0x47])
+    withUnsafeBytes(of: serials[modelIndex].littleEndian) { advertised.append(contentsOf: $0) }
+    advertised.append(contentsOf: [0x01, 0x01])
+    link = try ImpossiblePeripheralLink(
+        socketPath: socketPath,
+        peripheralID: peripheralID,
+        pumpName: "Medtrum",
+        manufacturerData: advertised
+    )
 } catch {
     log("radio: \(error)")
     exit(1)
@@ -205,6 +221,7 @@ let control = ControlAPI(port: port) { method, path, query in
         }
     }
 }
+
 do {
     try control.start()
 } catch {
@@ -212,7 +229,7 @@ do {
     exit(1)
 }
 
-// Saved on the way out, as the Go simulators do
+/// Saved on the way out, as the Go simulators do
 var signalSources: [DispatchSourceSignal] = []
 for sig in [SIGINT, SIGTERM] {
     signal(sig, SIG_IGN)

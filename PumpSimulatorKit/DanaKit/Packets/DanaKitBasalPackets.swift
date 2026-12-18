@@ -46,6 +46,9 @@ extension DanaKitMessages {
     }
 
     static func processSuspend(_ model: DanaKitProcessMessage) {
+        if model.state.suspendedSince == nil {
+            model.state.delivery.recordSuspend(true, at: Date.now)
+        }
         model.state.suspendedSince = Date.now
         model.state.tempBasalPercentage = nil
         model.state.tempBasalStart = nil
@@ -60,10 +63,13 @@ extension DanaKitMessages {
             deviceName: model.deviceName
         )
         DanaKitWriter.write(message, model.writeParams)
-        logger.info("Processed Cancel temp basal message!")
+        logger.info("Processed Suspend message!")
     }
 
     static func processResume(_ model: DanaKitProcessMessage) {
+        if model.state.suspendedSince != nil {
+            model.state.delivery.recordSuspend(false, at: Date.now)
+        }
         model.state.suspendedSince = nil
         model.state.tempBasalPercentage = nil
         model.state.tempBasalStart = nil
@@ -78,6 +84,6 @@ extension DanaKitMessages {
             deviceName: model.deviceName
         )
         DanaKitWriter.write(message, model.writeParams)
-        logger.info("Processed Cancel temp basal message!")
+        logger.info("Processed Resume message!")
     }
 }

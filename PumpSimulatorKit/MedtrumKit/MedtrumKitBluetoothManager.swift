@@ -3,8 +3,8 @@ import CoreBluetooth
 class MedtrumKitBluetoothManager {
     var pumpManagerDelegate: MedtrumKitPumpManager?
     let logger = PumpManagerLogger(subsystem: "com.bastiaanv.medtrumkit", category: "MedtrumKitBluetoothManager")
-    /// The radio: the Mac's own Bluetooth, or a stand-in (`MedtrumLink`)
-    let link: MedtrumLink
+    /// The radio: the Mac's own Bluetooth, or a stand-in (`PeripheralLink`)
+    let link: PeripheralLink
 
     private let SERVICE_UUID = CBUUID(string: "669A9001-0008-968F-E311-6050405558B3")
     private let SUBSCRIPTION_CHAR_UUID = CBUUID(string: "669a9120-0008-968f-e311-6050405558b3")
@@ -29,7 +29,7 @@ class MedtrumKitBluetoothManager {
     /// was held back in only
     var session = 0
 
-    init(link: MedtrumLink) {
+    init(link: PeripheralLink) {
         self.link = link
     }
 
@@ -41,8 +41,8 @@ class MedtrumKitBluetoothManager {
             name: "MT",
             service: SERVICE_UUID,
             characteristics: [
-                MedtrumLinkCharacteristic(uuid: SUBSCRIPTION_CHAR_UUID, properties: [.indicate, .notify]),
-                MedtrumLinkCharacteristic(uuid: WRITE_CHAR_UUID, properties: [.indicate, .notify, .write]),
+                PeripheralLinkCharacteristic(uuid: SUBSCRIPTION_CHAR_UUID, properties: [.indicate, .notify]),
+                PeripheralLinkCharacteristic(uuid: WRITE_CHAR_UUID, properties: [.indicate, .notify, .write]),
             ]
         )
     }
@@ -86,7 +86,7 @@ class MedtrumKitBluetoothManager {
     }
 }
 
-extension MedtrumKitBluetoothManager: MedtrumLinkEvents {
+extension MedtrumKitBluetoothManager: PeripheralLinkEvents {
     func linkDidStartAdvertising(_ error: (any Error)?) {
         if let error = error {
             logger.error("Failed to start advertising: \(error.localizedDescription)")

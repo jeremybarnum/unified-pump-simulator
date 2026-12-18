@@ -1,62 +1,59 @@
 import CoreBluetooth
 import Foundation
-import OSLog
 
 class DanaKitBluetoothManager {
     var pumpManagerDelegate: DanaKitPumpManager?
     private let logger = PumpManagerLogger(subsystem: "com.bastiaanv.danaKit", category: "DanaKitBluetoothManager")
-    private let pumpBluetoothManager: PumpBluetoothmanager
+    /// The radio: the Mac's own Bluetooth, or a stand-in (`PeripheralLink`)
+    let link: PeripheralLink
 
     let LOCAL_DEVICE_NAME = "VJX00016FI" // "XXX00000XX"
     private let SERVICE_UUID = CBUUID(string: "FFF0")
     private let SUBSCRIPTION_CHAR_UUID = CBUUID(string: "FFF1")
-    private var SUBSCRIPTION_CHARACTERISTIC: CBMutableCharacteristic
     private let WRITE_CHAR_UUID = CBUUID(string: "FFF2")
-    private let WRITE_CHARACTERISTIC: CBMutableCharacteristic
 
-    init(pumpBluetoothManager: PumpBluetoothmanager) {
-        WRITE_CHARACTERISTIC = CBMutableCharacteristic(
-            type: WRITE_CHAR_UUID,
-            properties: [.writeWithoutResponse],
-            value: nil,
-            permissions: .writeable
-        )
-
-        SUBSCRIPTION_CHARACTERISTIC = CBMutableCharacteristic(
-            type: SUBSCRIPTION_CHAR_UUID,
-            properties: [.indicate, .notify],
-            value: nil,
-            permissions: .readable
-        )
-
-        self.pumpBluetoothManager = pumpBluetoothManager
+    init(link: PeripheralLink) {
+        self.link = link
     }
 
     func startAdvertising() {
-        pumpBluetoothManager.bluetoothManagerDelegate = self
-
-        let service = CBMutableService(type: SERVICE_UUID, primary: true)
-        service.characteristics = [SUBSCRIPTION_CHARACTERISTIC, WRITE_CHARACTERISTIC]
-
-        let advertisingData: [String: Any] = [
-            CBAdvertisementDataLocalNameKey: LOCAL_DEVICE_NAME,
-            CBAdvertisementDataServiceUUIDsKey: [SERVICE_UUID],
-        ]
-
-        pumpBluetoothManager.startAdvertising(services: [service], advertisingData: advertisingData)
+        link.events = self
+        link.startAdvertising(
+            name: LOCAL_DEVICE_NAME,
+            service: SERVICE_UUID,
+            characteristics: [
+                PeripheralLinkCharacteristic(uuid: SUBSCRIPTION_CHAR_UUID, properties: [.indicate, .notify]),
+                PeripheralLinkCharacteristic(uuid: WRITE_CHAR_UUID, properties: [.writeWithoutResponse]),
+            ]
+        )
     }
 
     func stopAdvertising() {
-        pumpBluetoothManager.stopAdvertising()
+        link.stopAdvertising()
+    }
+
+    /// The pump ends the link, where the radio can. False on a Mac's own Bluetooth.
+    func hangUp() -> Bool {
+        link.hangUp()
+    }
+
+    private var writeParams: DanaKitWriteParams {
+        DanaKitWriteParams(link: link, characteristic: SUBSCRIPTION_CHAR_UUID)
     }
 }
 
-extension DanaKitBluetoothManager: BluetoothManagerDelegate {
-    func readyForNextMessage(_: CBPeripheralManager) {}
-    func didReceiveSubscribe(central _: CBCentral, peripheralManager _: CBPeripheralManager) {}
-    func didUnsubscribe(central _: CBCentral) {}
+extension DanaKitBluetoothManager: PeripheralLinkEvents {
+    func linkIsReadyForMore() {}
+    func linkDidSubscribe(central _: UUID, to _: CBUUID) {}
+    func linkDidUnsubscribe(central _: UUID) {
+        logger.info("The phone left")
+    }
 
-    func didStartAdvertising(_ error: (any Error)?) {
+    func linkDidUpdateState(poweredOn: Bool, description: String) {
+        logger.info("Radio \(poweredOn ? "on" : "not on"): \(description)")
+    }
+
+    func linkDidStartAdvertising(_ error: (any Error)?) {
         if let error = error {
             logger.error("Failed to start advertising: \(error.localizedDescription)")
             return
@@ -65,15 +62,9 @@ extension DanaKitBluetoothManager: BluetoothManagerDelegate {
         logger.info("Dana simulator has started!")
     }
 
-    func didReceiveWrite(
-        _ peripheral: CBPeripheralManager,
-        characteristic: CBCharacteristic,
-        data: Data,
-        request _: CBATTRequest
-    ) {
-        guard characteristic.uuid == WRITE_CHAR_UUID else {
-            let message = "Received write on wrong characteristic - UUID: \(characteristic.uuid.uuidString), Service uuid: \(characteristic.service?.uuid.uuidString ?? "nil")"
-            logger.error(message)
+    func linkDidReceiveWrite(_ data: Data, to characteristic: CBUUID) {
+        guard characteristic == WRITE_CHAR_UUID else {
+            logger.error("Received write on wrong characteristic - UUID: \(characteristic.uuidString)")
             return
         }
 
@@ -107,23 +98,20 @@ extension DanaKitBluetoothManager: BluetoothManagerDelegate {
 
         let data = value.subdata(in: 3 ..< value.count - 2)
         if isEncryptionCommand {
-            processAuthMessage(peripheral, pumpManager, data)
+            processAuthMessage(pumpManager, data)
         } else {
-            processMessage(peripheral, pumpManager, data)
+            processMessage(pumpManager, data)
         }
     }
 }
 
 extension DanaKitBluetoothManager {
-    private func processAuthMessage(_ peripheralManager: CBPeripheralManager, _ pumpManager: DanaKitPumpManager, _ data: Data) {
+    private func processAuthMessage(_ pumpManager: DanaKitPumpManager, _ data: Data) {
         let model = DanaKitProcessAuthMessage(
             data: data,
             pump: pumpManager.state.pumpModel,
             deviceName: LOCAL_DEVICE_NAME,
-            writeParams: DanaKitWriteParams(
-                characteristic: SUBSCRIPTION_CHARACTERISTIC,
-                peripheralManager: peripheralManager
-            )
+            writeParams: writeParams
         )
 
         switch data[1] {
@@ -137,16 +125,15 @@ extension DanaKitBluetoothManager {
         }
     }
 
-    private func processMessage(_ peripheralManager: CBPeripheralManager, _ pumpManager: DanaKitPumpManager, _ data: Data) {
+    private func processMessage(_ pumpManager: DanaKitPumpManager, _ data: Data) {
+        // The basal given up to the command, at the rate before it
+        pumpManager.advance()
         let model = DanaKitProcessMessage(
             data: data,
             state: pumpManager.state,
             pumpManager: pumpManager,
             deviceName: LOCAL_DEVICE_NAME,
-            writeParams: DanaKitWriteParams(
-                characteristic: SUBSCRIPTION_CHARACTERISTIC,
-                peripheralManager: peripheralManager
-            )
+            writeParams: writeParams
         )
 
         switch data[1] {
@@ -181,6 +168,14 @@ extension DanaKitBluetoothManager {
              DanaKitMessageType.OPCODE_REVIEW__SUSPEND,
              DanaKitMessageType.OPCODE_REVIEW__TEMPORARY:
             DanaKitMessages.processHistory(model)
+        case DanaKitMessageType.OPCODE_BASAL__SET_PROFILE_BASAL_RATE:
+            DanaKitMessages.processSetProfileRate(model)
+        case DanaKitMessageType.OPCODE_BASAL__SET_PROFILE_NUMBER:
+            DanaKitMessages.processSetProfileNumber(model)
+        case DanaKitMessageType.OPCODE_BASAL__GET_BASAL_RATE:
+            DanaKitMessages.processGetBasalRate(model)
+        case DanaKitMessageType.OPCODE_BOLUS__GET_STEP_BOLUS_INFORMATION:
+            DanaKitMessages.processGetStepBolusInformation(model)
         case DanaKitMessageType.OPCODE_BOLUS__SET_STEP_BOLUS_START:
             DanaKitMessages.processStartBolus(model)
         case DanaKitMessageType.OPCODE_BOLUS__SET_STEP_BOLUS_STOP:

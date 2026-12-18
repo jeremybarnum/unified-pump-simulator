@@ -10,7 +10,7 @@ dest=${1:-$here/build/medtrum-mac-sim}
 mkdir -p "$(dirname "$dest")"
 swiftc -O -module-name MedtrumMacSim -target "$(uname -m)-apple-macos15.6" -o "$dest.new" \
 	$(find "$here/PumpSimulatorKit/MedtrumKit" "$here/PumpSimulatorKit/Utils" -name '*.swift') \
-	"$here"/Tools/MedtrumSim/*.swift
+	"$here"/Tools/Shared/*.swift "$here"/Tools/MedtrumSim/*.swift
 # Renamed into place: a running copy keeps its own file
 mv -f "$dest.new" "$dest"
 echo "built $dest"

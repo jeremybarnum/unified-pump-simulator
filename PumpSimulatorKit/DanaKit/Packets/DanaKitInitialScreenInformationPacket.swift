@@ -4,7 +4,7 @@ extension DanaKitMessages {
     static func processInitialScreenInformation(_ model: DanaKitProcessMessage) {
         let insulinOnBoard: UInt16 = 0x0000
         let extendedBolusAbsoluteRemaining: UInt16 = 0x0000
-        let dailyTotalUnits: UInt16 = 0x0000
+        let dailyTotalUnits = UInt16((model.state.delivery.todayTotal * 100).rounded())
         let maxDailyTotalUnits: UInt16 = 0x00FA
         let battery = model.state.batteryPercentage
         let reservoir = UInt16(model.state.reservoirLevel * 100)
@@ -22,8 +22,8 @@ extension DanaKitMessages {
 
         var content: [UInt8] = [
             status,
-            UInt8(dailyTotalUnits & 0xFF), // Not used
-            UInt8((dailyTotalUnits >> 8) & 0xFF), // Not used
+            UInt8(dailyTotalUnits & 0xFF),
+            UInt8((dailyTotalUnits >> 8) & 0xFF),
             UInt8(maxDailyTotalUnits & 0xFF), // Not used
             UInt8((maxDailyTotalUnits >> 8) & 0xFF), // Not used
             UInt8(reservoir & 0xFF),

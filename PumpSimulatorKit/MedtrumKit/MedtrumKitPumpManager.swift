@@ -157,11 +157,11 @@ public class MedtrumKitPumpManager: PumpManagerProtocol {
     private var patchClock: DispatchSourceTimer?
 
     public required convenience init(rawValue: StateRawValue, bluetoothManager: PumpBluetoothmanager) {
-        self.init(rawValue: rawValue, link: CoreBluetoothMedtrumLink(bluetoothManager))
+        self.init(rawValue: rawValue, link: CoreBluetoothPeripheralLink(bluetoothManager))
     }
 
     /// The patch on another radio than the Mac's own Bluetooth: the command-line simulator's stand-in
-    init(rawValue: StateRawValue, link: MedtrumLink) {
+    init(rawValue: StateRawValue, link: PeripheralLink) {
         state = MedtrumKitState(rawValue: rawValue)
         bluetooth = MedtrumKitBluetoothManager(link: link)
 
