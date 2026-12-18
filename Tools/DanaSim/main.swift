@@ -2,7 +2,10 @@
 // serves the pump to apps in the iOS Simulator through ImpossiBLE and takes the pod simulator's command line, so the rig
 // can run it in the pod's place:
 //
-//   dana-mac-sim -transport impossible -socket <path> -api :<port> -state <file> [-fresh]
+//   dana-mac-sim -transport impossible -socket <path> -api :<port> -state <file> [-fresh] [-basal <U/h>]
+//
+// A pump with no profile gets a flat -basal (default 1.2 U/h, the rig's schedule in Loop): Loop keeps the
+// schedule in the driver and does not write it to the pump at setup; a Dana delivers its own profile.
 //
 // The app version (UnifiedPumpSimulator) serves the same pump on the Mac's own Bluetooth, for a real phone or watch.
 
@@ -26,6 +29,7 @@ while let argument = arguments.popFirst() {
     case "-fresh":
         fresh = true
     case "-api",
+         "-basal",
          "-socket",
          "-state",
          "-transport":
@@ -48,7 +52,7 @@ guard options["-transport", default: "impossible"] == "impossible" else {
 guard let socketPath = options["-socket"], let statePath = options["-state"],
       let api = options["-api"], let port = UInt16(api.split(separator: ":").last ?? "")
 else {
-    log("usage: dana-mac-sim -transport impossible -socket <path> -api :<port> -state <file> [-fresh]")
+    log("usage: dana-mac-sim -transport impossible -socket <path> -api :<port> -state <file> [-fresh] [-basal <U/h>]")
     exit(2)
 }
 
@@ -124,6 +128,11 @@ let stateFile = StateFile(path: statePath)
 pump.storageDelegate = stateFile
 if fresh {
     log("fresh: a new Dana-i with a full reservoir, nothing given")
+}
+if pump.state.basal.isEmpty || options["-basal"] != nil {
+    let rate = Double(options["-basal"] ?? "") ?? 1.2
+    pump.state.basal = (0 ..< 24).map { BasalItem(start: TimeInterval($0 * 3600), rate: rate) }
+    log("profile: \(rate) U/h all day")
 }
 
 stateFile.saveState(DanaKitPumpManager.self, pump)
