@@ -11,13 +11,17 @@ final class TandemBluetoothManager {
     /// `Tandem Mobi 123` is advertised as `Tandem Mobi Simulator 123`. A CoreBluetooth peripheral
     /// cannot advertise manufacturer data, which is where TandemKit reads a pump's pairing step, so
     /// TandemKit takes a name with `Simulator` (or `SIM`) in it as a simulator ready for its code.
+    /// `SIM`, not `Simulator`, and short: seen 12-19, an iPhone that has met this Mac before got `Mobi` from its
+    /// advert but not `Tandem Mobi SIM 123`, and then knows the pump only by the Mac's own name. `PUMP_ADVERT_NAME`
+    /// in the app's environment sets another name.
     static func advertisedName(for pumpName: String) -> String {
+        if let name = ProcessInfo.processInfo.environment["PUMP_ADVERT_NAME"], !name.isEmpty { return name }
         var words = pumpName.split(separator: " ").map(String.init)
         if let serial = words.last, serial.allSatisfy(\.isNumber) {
             words.removeLast()
-            return (words + ["Simulator", serial]).joined(separator: " ")
+            return (words + ["SIM", serial]).joined(separator: " ")
         }
-        return (words + ["Simulator"]).joined(separator: " ")
+        return (words + ["SIM"]).joined(separator: " ")
     }
 
     enum Status: Equatable {
@@ -108,7 +112,9 @@ final class TandemBluetoothManager {
         }
         guard link.hello.isDiscoverable else {
             link.close()
-            waitForFaketandem("faketandem is \(link.hello.pairingState); set its pairing state (PairStep2) to make it connectable")
+            waitForFaketandem(
+                "faketandem is \(link.hello.pairingState); set its pairing state (PairStep2) to make it connectable"
+            )
             return
         }
 
@@ -286,7 +292,10 @@ final class TandemBluetoothManager {
                 return
             }
             if let central, value.count > central.maximumUpdateValueLength {
-                logger.error("Dropping a \(value.count)-byte notification on \(uuid): the phone takes at most \(central.maximumUpdateValueLength)")
+                logger
+                    .error(
+                        "Dropping a \(value.count)-byte notification on \(uuid): the phone takes at most \(central.maximumUpdateValueLength)"
+                    )
                 return
             }
             logger.debug("Notify on \(uuid): \(value.hexString())")
@@ -415,6 +424,8 @@ extension TandemBluetoothManager: BluetoothManagerDelegate {
     func didUnsubscribe(central: CBCentral, characteristic: CBCharacteristic) {
         let uuid = Self.normalized(characteristic.uuid)
         queue.async {
+            // A refused central leaves too: CoreBluetooth took its subscriptions before `ensureAttached` turned it away.
+            guard central.identifier == self.central?.identifier else { return }
             self.subscribed.remove(uuid)
             self.link?.subscribe(characteristic: uuid, enabled: false)
             // A phone that disconnects is unsubscribed from everything by CoreBluetooth.
