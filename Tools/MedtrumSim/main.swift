@@ -181,6 +181,32 @@ func status() -> [String: Any] {
     return body
 }
 
+extension MedtrumKitPumpManager {
+    /// The bolus and basal records from this number on, as the patch wrote them
+    func recordRows(from first: Int) -> [[String: Any]] {
+        let time = ISO8601DateFormatter()
+        guard first <= Int(state.recordLog.newestWritten) else { return [] }
+        return (max(1, first) ... Int(state.recordLog.newestWritten)).compactMap { state.recordLog.record(UInt16($0)) }.map { record in
+            var row: [String: Any] = ["number": Int(record.number), "type": record.typeName]
+            switch record.kind {
+            case let .bolus(bolus):
+                row["start"] = time.string(from: bolus.start)
+                row["requested"] = bolus.requested
+                row["delivered"] = bolus.delivered
+            case let .basal(basal):
+                row["basalType"] = Int(basal.type)
+                row["start"] = time.string(from: basal.start)
+                row["end"] = time.string(from: basal.end)
+                row["rate"] = basal.rate
+                row["delivered"] = basal.delivered
+            default:
+                break
+            }
+            return row
+        }
+    }
+}
+
 let control = ControlAPI(port: port) { method, path, query in
     link.queue.sync {
         switch (method, path) {
@@ -200,8 +226,27 @@ let control = ControlAPI(port: port) { method, path, query in
             }
             log("api: \(did.joined(separator: "; "))")
             return (200, ["done": did, "status": status()])
+        case ("GET", "/records"):
+            let from = query["from"].flatMap { Int($0) } ?? 1
+            return (200, pump.recordRows(from: from))
+        case ("POST", "/records"):
+            // Every read of the record of this number is answered with the fault: `fault` as `RecordReadFault` names it,
+            // `normal` for none
+            let faults = Dictionary(uniqueKeysWithValues: RecordReadFault.allCases.map { (String(describing: $0), $0) })
+            guard let fault = query["fault"].flatMap({ faults[$0] }), let number = query["number"].flatMap({ Int($0) }) ?? (fault == .normal ? 0 : nil) else {
+                return (400, ["error": "POST /records takes number=<n> and fault=\(faults.keys.sorted().joined(separator: "|"))"])
+            }
+            pump.updatePatchFaults {
+                $0.recordTarget = .number
+                $0.recordTargetNumber = number
+                $0.recordFaultNumber = nil
+                $0.recordFaultSticks = fault != .normal
+                $0.recordFault = fault
+            }
+            log("api: record \(number): \(fault.title)")
+            return (200, ["record": number, "fault": String(describing: fault)])
         default:
-            return (404, ["error": "GET /status, POST /patch?new=1|hangup=1"])
+            return (404, ["error": "GET /status, POST /patch?new=1|hangup=1, GET /records?from=<n>, POST /records?number=<n>&fault=<name>"])
         }
     }
 }
