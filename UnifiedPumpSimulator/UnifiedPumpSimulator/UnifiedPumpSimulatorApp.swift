@@ -14,7 +14,7 @@ struct Managers: Identifiable {
         let storage = Storage()
         let bluetooth = PumpBluetoothmanager()
 
-        managers = [
+        let managers = [
             Managers(
                 icon: "1.circle",
                 manager: DanaKitPumpManager(
@@ -44,6 +44,10 @@ struct Managers: Identifiable {
                 )
             ),
         ]
+        // The first tab is the one shown at launch.
+        let asked = managers.filter { $0.manager.title == SimulatorViewModel.pumpToStartAtLaunch }
+        let others = managers.filter { $0.manager.title != SimulatorViewModel.pumpToStartAtLaunch }
+        self.managers = asked + others
     }
 
     var body: some Scene {

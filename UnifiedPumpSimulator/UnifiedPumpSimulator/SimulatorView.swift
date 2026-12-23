@@ -20,6 +20,9 @@ struct SimulatorView: View {
             Divider()
             LoggerView
         }
+        .onAppear {
+            viewModel.startIfAskedAtLaunch()
+        }
         .onDisappear {
             viewModel.pumpManager.stop()
             viewModel.simulatorRunning = false

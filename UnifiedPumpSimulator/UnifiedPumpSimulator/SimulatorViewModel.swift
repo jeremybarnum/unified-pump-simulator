@@ -63,6 +63,10 @@ class SimulatorViewModel: ObservableObject {
         return formatter
     }()
 
+    /// `PUMP_AUTOSTART` in the app's environment names the pump, by its title, to show and start at launch.
+    static let pumpToStartAtLaunch = ProcessInfo.processInfo.environment["PUMP_AUTOSTART"]
+    private static var startedAtLaunch = false
+
     let storage = Storage()
     var pumpManager: PumpManagerProtocol
 
@@ -83,6 +87,14 @@ class SimulatorViewModel: ObservableObject {
         Timer.scheduledTimer(withTimeInterval: TimeInterval(30), repeats: true) { _ in
             self.updateState(pumpManager: pumpManager)
         }
+    }
+
+    func startIfAskedAtLaunch() {
+        guard pumpManager.title == Self.pumpToStartAtLaunch, !Self.startedAtLaunch else {
+            return
+        }
+        Self.startedAtLaunch = true
+        startSimulator()
     }
 
     func startSimulator() {

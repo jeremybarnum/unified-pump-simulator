@@ -59,6 +59,9 @@ faketandem starts `NotDiscoverable` and refuses connections until a pairing stat
 waits for that ("Pairing state: PairStep2"), then advertises. The pairing code is faketandem's
 (`123456` unless changed), shown in the pump notes.
 
+`PUMP_AUTOSTART=TandemKit` in the app's environment opens this tab and starts it at launch, for a Mac
+whose screen is locked; the other tabs start the same way by their titles.
+
 Two things CoreBluetooth cannot do, and how the tab stands in for them:
 
 - A peripheral cannot advertise manufacturer data, where TandemKit reads a pump's pairing step. The
